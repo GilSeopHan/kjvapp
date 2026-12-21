@@ -12,39 +12,82 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - name: Kakao notification test
+      - name: Kakao notification diagnostic
         env:
           KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
         run: |
-          python3 - <<'PY'
+          python3 -u - <<'PY'
           import os
+          import re
           import json
           import urllib.request
           import urllib.parse
+          import urllib.error
 
-          def post(url, data, token=None):
+          client_id = os.environ["KAKAO_REST_API_KEY"].strip()
+          client_secret = os.environ["KAKAO_CLIENT_SECRET"].strip()
+          refresh_token = os.environ["KAKAO_REFRESH_TOKEN"].strip()
+
+          print("STEP 1: Checking credentials")
+
+          if not re.fullmatch(r"[a-fA-F0-9]{32}", client_id):
+              raise SystemExit("Invalid REST API key format")
+
+          if not client_secret or not refresh_token:
+              raise SystemExit("Missing credentials")
+
+          print("Credential format check passed")
+
+          def post(stage, url, data, token=None):
               headers = {
-                  "Content-Type": "application/x-www-form-urlencoded"
+                  "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                  "Accept": "application/json",
+                  "User-Agent": "AiKjvplus/1.0"
               }
+
               if token:
                   headers["Authorization"] = "Bearer " + token
+
               request = urllib.request.Request(
                   url,
-                  data=urllib.parse.urlencode(data).encode(),
-                  headers=headers
+                  data=urllib.parse.urlencode(data).encode("utf-8"),
+                  headers=headers,
+                  method="POST"
               )
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  return json.load(response)
+
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return json.load(response)
+
+              except urllib.error.HTTPError as error:
+                  print("Failed stage:", stage)
+                  print("HTTP status:", error.code)
+
+                  try:
+                      body = json.loads(error.read().decode("utf-8"))
+
+                      for key in ["error", "error_code", "code"]:
+                          value = str(body.get(key, ""))
+                          if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", value):
+                              print(key + ":", value)
+
+                  except Exception:
+                      print("No JSON error details available")
+
+                  raise SystemExit(1)
+
+          print("STEP 2: Refreshing Kakao access token")
 
           tokens = post(
+              "TOKEN_REFRESH",
               "https://kauth.kakao.com/oauth/token",
               {
                   "grant_type": "refresh_token",
-                  "client_id": os.environ["KAKAO_REST_API_KEY"],
-                  "client_secret": os.environ["KAKAO_CLIENT_SECRET"],
-                  "refresh_token": os.environ["KAKAO_REFRESH_TOKEN"]
+                  "client_id": client_id,
+                  "client_secret": client_secret,
+                  "refresh_token": refresh_token
               }
           )
 
@@ -53,13 +96,16 @@ jobs:
 
           if tokens.get("refresh_token"):
               print("::add-mask::" + tokens["refresh_token"])
-              print("Refresh token renewal requires secure storage.")
+              print("WARNING: New refresh token issued.")
+              print("Secure token renewal storage is required.")
 
           print("Kakao authentication successful")
 
+          print("STEP 3: Sending Kakao message")
+
           message = {
               "object_type": "text",
-              "text": "📖 관주 한글킹제임스성경\n\nGitHub 자동 알림 연결 테스트입니다.\n카카오톡 메시지 전송에 성공했습니다.",
+              "text": "📖 관주 한글킹제임스성경\n\nGitHub 자동 알림 연결 테스트입니다.",
               "link": {
                   "web_url": "https://gilseophan.github.io/kjvapp/",
                   "mobile_web_url": "https://gilseophan.github.io/kjvapp/"
@@ -68,13 +114,18 @@ jobs:
           }
 
           result = post(
+              "MESSAGE_SEND",
               "https://kapi.kakao.com/v2/api/talk/memo/default/send",
-              {"template_object": json.dumps(message, ensure_ascii=False)},
+              {
+                  "template_object": json.dumps(
+                      message, ensure_ascii=False
+                  )
+              },
               access_token
           )
 
           if result.get("result_code") != 0:
               raise SystemExit("Kakao notification failed")
 
-          print("Kakao notification successful")
+          print("STEP 4: Kakao notification successful")
           PY
