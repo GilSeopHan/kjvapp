@@ -2,130 +2,261 @@ name: AiKjvplus Kakao Notification
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '2-57/5 * * * *'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: aikjvplus-kakao-notify
+  cancel-in-progress: false
 
 jobs:
-  test-notification:
+  notify:
+    if: github.repository == 'GilSeopHan/kjvapp' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
 
     steps:
-      - name: Kakao notification diagnostic
+      - name: Check downloads and notify
         env:
+          STATE_TOKEN: ${{ github.token }}
+          GH_SECRET_UPDATE_TOKEN: ${{ secrets.GH_SECRET_UPDATE_TOKEN }}
           KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
         run: |
           python3 -u - <<'PY'
-          import os
-          import re
-          import json
-          import urllib.request
-          import urllib.parse
-          import urllib.error
+          import os, json, base64, subprocess, re, time
+          import urllib.request, urllib.parse, urllib.error
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
 
-          client_id = os.environ["KAKAO_REST_API_KEY"].strip()
-          client_secret = os.environ["KAKAO_CLIENT_SECRET"].strip()
-          refresh_token = os.environ["KAKAO_REFRESH_TOKEN"].strip()
+          REPO = "GilSeopHan/kjvapp"
+          API = "https://api.github.com/repos/" + REPO
+          PATH = "/contents/.github/kakao-download-state.json"
+          HOME = "https://gilseophan.github.io/kjvapp/"
+          MAX_MESSAGES = 18
 
-          print("STEP 1: Checking credentials")
+          now = datetime.now(ZoneInfo("Asia/Seoul"))
+          day = now.date().isoformat()
+          state_token = os.environ["STATE_TOKEN"].strip()
+          pat = os.environ["GH_SECRET_UPDATE_TOKEN"].strip()
+          client = os.environ["KAKAO_REST_API_KEY"].strip()
+          secret = os.environ["KAKAO_CLIENT_SECRET"].strip()
+          refresh = os.environ["KAKAO_REFRESH_TOKEN"].strip()
 
-          if not re.fullmatch(r"[a-fA-F0-9]{32}", client_id):
-              raise SystemExit("Invalid REST API key format")
+          if not all([state_token, pat, client, secret, refresh]):
+              raise SystemExit("Required secret missing")
 
-          if not client_secret or not refresh_token:
-              raise SystemExit("Missing credentials")
-
-          print("Credential format check passed")
-
-          def post(stage, url, data, token=None):
-              headers = {
-                  "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                  "Accept": "application/json",
-                  "User-Agent": "AiKjvplus/1.0"
-              }
-
-              if token:
-                  headers["Authorization"] = "Bearer " + token
-
-              request = urllib.request.Request(
-                  url,
-                  data=urllib.parse.urlencode(data).encode("utf-8"),
-                  headers=headers,
-                  method="POST"
+          def request(stage, url, headers, method="GET",
+                      data=None, allow404=False):
+              headers = dict(headers)
+              headers["User-Agent"] = "AiKjvplus/1.0"
+              req = urllib.request.Request(
+                  url, data=data, headers=headers, method=method
               )
-
               try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      return json.load(response)
-
-              except urllib.error.HTTPError as error:
-                  print("Failed stage:", stage)
-                  print("HTTP status:", error.code)
-
+                  with urllib.request.urlopen(req, timeout=25) as r:
+                      raw = r.read()
+                      return json.loads(raw) if raw else {}
+              except urllib.error.HTTPError as e:
+                  if e.code == 404 and allow404:
+                      return None
+                  print(stage, "HTTP", e.code)
                   try:
-                      body = json.loads(error.read().decode("utf-8"))
-
-                      for key in ["error", "error_code", "code"]:
-                          value = str(body.get(key, ""))
-                          if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", value):
-                              print(key + ":", value)
-
+                      body = json.loads(e.read())
+                      for k in ("error", "error_code", "code"):
+                          v = str(body.get(k, ""))
+                          if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", v):
+                              print(k + ":", v)
                   except Exception:
-                      print("No JSON error details available")
-
+                      pass
+                  raise SystemExit(1)
+              except Exception as e:
+                  print(stage, type(e).__name__)
                   raise SystemExit(1)
 
-          print("STEP 2: Refreshing Kakao access token")
-
-          tokens = post(
-              "TOKEN_REFRESH",
-              "https://kauth.kakao.com/oauth/token",
-              {
-                  "grant_type": "refresh_token",
-                  "client_id": client_id,
-                  "client_secret": client_secret,
-                  "refresh_token": refresh_token
+          def github(path, body=None, allow404=False, token=None):
+              headers = {
+                  "Authorization": "Bearer " + (token or state_token),
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Cache-Control": "no-cache"
               }
-          )
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  headers["Content-Type"] = "application/json"
+              return request(
+                  "GITHUB_API", API + path, headers,
+                  "PUT" if body is not None else "GET",
+                  data, allow404
+              )
 
-          access_token = tokens["access_token"]
-          print("::add-mask::" + access_token)
+          def kakao(stage, url, fields, access=None):
+              headers = {
+                  "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                  "Accept": "application/json"
+              }
+              if access:
+                  headers["Authorization"] = "Bearer " + access
+              return request(
+                  stage, url, headers, "POST",
+                  urllib.parse.urlencode(fields).encode("utf-8")
+              )
 
-          if tokens.get("refresh_token"):
-              print("::add-mask::" + tokens["refresh_token"])
-              print("WARNING: New refresh token issued.")
-              print("Secure token renewal storage is required.")
+          def store_refresh(value):
+              print("::add-mask::" + value)
+              env = dict(os.environ)
+              env["GH_TOKEN"] = pat
+              env["GH_PROMPT_DISABLED"] = "1"
+              env.pop("GH_DEBUG", None)
+              for attempt in range(3):
+                  done = subprocess.run(
+                      ["gh", "secret", "set", "KAKAO_REFRESH_TOKEN",
+                       "--repo", REPO],
+                      input=value, text=True, env=env,
+                      capture_output=True, timeout=35
+                  )
+                  if done.returncode == 0:
+                      print("Secure refresh token storage successful")
+                      return
+                  if attempt < 2:
+                      time.sleep(2)
+              raise SystemExit("Secret update failed; check PAT permission")
 
-          print("Kakao authentication successful")
+          current = {}
+          page = 1
 
-          print("STEP 3: Sending Kakao message")
+          while True:
+              releases = github(f"/releases?per_page=100&page={page}")
+              for release in releases:
+                  if not release["draft"]:
+                      for asset in release["assets"]:
+                          if (asset["state"] == "uploaded"
+                              and asset["name"].lower().endswith(".apk")):
+                              current[str(asset["id"])] = int(asset["download_count"])
+              if len(releases) < 100:
+                  break
+              page += 1
+
+          total = sum(current.values())
+
+          item = github(PATH + "?ref=main", allow404=True)
+          sha = item["sha"] if item else None
+          old = (json.loads(base64.b64decode(item["content"]))
+                 if item else None)
+
+          if old is None:
+              state = {
+                  "counts": current.copy(), "day": day, "today": 0,
+                  "pending": 0, "attempts": 0, "refresh_day": ""
+              }
+              print("Initial baseline:", total)
+          else:
+              state = json.loads(json.dumps(old))
+              if state["day"] != day:
+                  state.update(day=day, today=0, attempts=0)
+              for asset_id, count in current.items():
+                  previous = int(state["counts"].get(asset_id, 0))
+                  increase = max(0, count - previous)
+                  state["today"] += increase
+                  state["pending"] += increase
+                  state["counts"][asset_id] = max(previous, count)
+
+          saved = old
+
+          def save_state():
+              global sha, saved
+              if state == saved:
+                  return
+              encoded = base64.b64encode(
+                  json.dumps(state, sort_keys=True, indent=2).encode()
+              ).decode()
+              body = {
+                  "message": "Update APK download notification state",
+                  "content": encoded, "branch": "main"
+              }
+              if sha:
+                  body["sha"] = sha
+              response = github(PATH, body)
+              sha = response["content"]["sha"]
+              saved = json.loads(json.dumps(state))
+              print("Download state saved")
+
+          save_state()
+          send = state["pending"] > 0 and state["attempts"] < MAX_MESSAGES
+          access = None
+
+          if state["refresh_day"] != day or send:
+              github("/actions/secrets/public-key", token=pat)
+              if not state["refresh_day"]:
+                  store_refresh(refresh)
+              tokens = kakao(
+                  "TOKEN_REFRESH", "https://kauth.kakao.com/oauth/token",
+                  {"grant_type": "refresh_token", "client_id": client,
+                   "client_secret": secret, "refresh_token": refresh}
+              )
+
+              access = tokens["access_token"]
+              print("::add-mask::" + access)
+
+              renewed = tokens.get("refresh_token")
+              if renewed and renewed != refresh:
+                  store_refresh(renewed)
+
+              state["refresh_day"] = day
+              save_state()
+              print("Kakao authentication successful")
+
+          if not send:
+              print("No notification required. APK total:", total)
+              if state["pending"]:
+                  print("Daily message limit; pending downloads retained")
+              raise SystemExit(0)
+
+          latest = github("/releases/latest", allow404=True)
+          version = (latest.get("tag_name", "Unknown")
+                     if latest else "Unknown")[:35]
+
+          stamp = now.strftime("%Y-%m-%d %H:%M")
+          pending = state["pending"]
 
           message = {
               "object_type": "text",
-              "text": "📖 관주 한글킹제임스성경\n\nGitHub 자동 알림 연결 테스트입니다.",
+              "text": (
+                  "📖 관주 한글킹제임스성경\n"
+                  "🔔 신규 다운로드 알림\n\n"
+                  f"신규(미알림 포함): {pending}회\n"
+                  f"오늘 확인: {state['today']}회\n"
+                  f"누적 다운로드: {total}회\n"
+                  f"최신 버전: {version}\n"
+                  f"확인 시간: {stamp}"
+              ),
               "link": {
-                  "web_url": "https://gilseophan.github.io/kjvapp/",
-                  "mobile_web_url": "https://gilseophan.github.io/kjvapp/"
+                  "web_url": HOME,
+                  "mobile_web_url": HOME
               },
               "button_title": "공식 홈페이지"
           }
 
-          result = post(
+          state["attempts"] += 1
+          save_state()
+
+          result = kakao(
               "MESSAGE_SEND",
               "https://kapi.kakao.com/v2/api/talk/memo/default/send",
-              {
-                  "template_object": json.dumps(
-                      message, ensure_ascii=False
-                  )
-              },
-              access_token
+              {"template_object": json.dumps(message, ensure_ascii=False)},
+              access
           )
 
           if result.get("result_code") != 0:
-              raise SystemExit("Kakao notification failed")
+              raise SystemExit("Kakao message failed")
 
-          print("STEP 4: Kakao notification successful")
+          state["pending"] = 0
+          save_state()
+
+          print("Kakao notification successful")
           PY
