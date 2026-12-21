@@ -2,6 +2,12 @@ name: AiKjvplus Kakao Notification
 
 on:
   workflow_dispatch:
+    inputs:
+      test_message:
+        description: "Send a Kakao test message (no fake download)"
+        required: false
+        type: boolean
+        default: false
   schedule:
     - cron: '2-57/5 * * * *'
 
@@ -21,6 +27,7 @@ jobs:
     steps:
       - name: Check downloads and notify
         env:
+          TEST_MESSAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.test_message }}
           STATE_TOKEN: ${{ github.token }}
           GH_SECRET_UPDATE_TOKEN: ${{ secrets.GH_SECRET_UPDATE_TOKEN }}
           KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
@@ -38,6 +45,7 @@ jobs:
           PATH = "/contents/.github/kakao-download-state.json"
           HOME = "https://gilseophan.github.io/kjvapp/"
           MAX_MESSAGES = 18
+          test_requested = os.environ.get("TEST_MESSAGE", "false").lower() == "true"
 
           now = datetime.now(ZoneInfo("Asia/Seoul"))
           day = now.date().isoformat()
@@ -187,7 +195,7 @@ jobs:
               print("Download state saved")
 
           save_state()
-          send = state["pending"] > 0 and state["attempts"] < MAX_MESSAGES
+          send = (test_requested or state["pending"] > 0) and state["attempts"] < MAX_MESSAGES
           access = None
 
           if state["refresh_day"] != day or send:
@@ -213,7 +221,7 @@ jobs:
 
           if not send:
               print("No notification required. APK total:", total)
-              if state["pending"]:
+              if state["pending"] or test_requested:
                   print("Daily message limit; pending downloads retained")
               raise SystemExit(0)
 
@@ -242,6 +250,16 @@ jobs:
               "button_title": "공식 홈페이지"
           }
 
+          if test_requested:
+              message["text"] = (
+                  "📖 관주 한글킹제임스성경\n"
+                  "🔔 카카오톡 자동 알림 연결 테스트\n\n"
+                  "이 메시지는 다운로드 알림이 아닙니다.\n"
+                  f"실제 누적 다운로드: {total}회\n"
+                  f"현재 버전: {version}\n"
+                  f"확인 시간: {stamp}"
+              )
+
           state["attempts"] += 1
           save_state()
 
@@ -255,8 +273,10 @@ jobs:
           if result.get("result_code") != 0:
               raise SystemExit("Kakao message failed")
 
-          state["pending"] = 0
+          if not test_requested:
+              state["pending"] = 0
           save_state()
 
-          print("Kakao notification successful")
+          print("Kakao test notification successful" if test_requested
+                else "Kakao notification successful")
           PY
