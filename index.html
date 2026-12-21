@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AiKjvplus 공식 다운로드</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #eef2f7;
+  font-family: "Malgun Gothic", sans-serif;
+  color: #243247;
+  line-height: 1.8;
+}
+header {
+  background: #183553;
+  color: white;
+  padding: 40px 20px;
+  text-align: center;
+}
+header h1 {
+  font-size: 38px;
+  margin: 10px 0;
+}
+main {
+  max-width: 650px;
+  margin: 20px auto;
+  padding: 0 16px;
+}
+section {
+  background: white;
+  border-radius: 16px;
+  padding: 24px;
+  margin-bottom: 18px;
+  box-shadow: 0 3px 12px #0000000a;
+}
+.download {
+  display: block;
+  background: #237447;
+  color: white;
+  padding: 18px;
+  border-radius: 12px;
+  text-decoration: none;
+  text-align: center;
+  font-size: 21px;
+  font-weight: bold;
+}
+.stats {
+  display: flex;
+  text-align: center;
+  margin-top: 22px;
+}
+.stats div { flex: 1; }
+.stats strong {
+  display: block;
+  font-size: 24px;
+  color: #237447;
+}
+footer {
+  text-align: center;
+  color: #64748b;
+  padding: 20px;
+}
+a { color: #245ca6; }
+</style>
+</head>
+<body>
+
+<header>
+  <div style="font-size:48px">📖</div>
+  <h1>AiKjvplus</h1>
+  <div>한글킹제임스성경 읽기 및 연구 앱</div>
+  <div>안드로이드 무료 성경 앱</div>
+</header>
+
+<main>
+<section>
+  <h2>최신 버전 다운로드</h2>
+
+  <a class="download" id="download"
+     href="https://github.com/GilSeopHan/kjvapp/releases/latest">
+    ⬇ APK 다운로드
+  </a>
+
+  <div class="stats">
+    <div>
+      최신 버전
+      <strong id="version">확인 중</strong>
+    </div>
+    <div>
+      누적 다운로드
+      <strong id="count">확인 중</strong>
+    </div>
+  </div>
+
+  <p style="text-align:center;color:#64748b">
+    안드로이드 스마트폰 전용 · 무료
+  </p>
+</section>
+
+<section>
+  <h2>📖 주요 기능</h2>
+  <ul>
+    <li>한글킹제임스성경 읽기</li>
+    <li>영어 킹제임스성경 읽기</li>
+    <li>성경 검색</li>
+    <li>성경 주석 및 관주</li>
+    <li>성경사전</li>
+    <li>성경 연구</li>
+    <li>가정성경공부</li>
+    <li>설교 듣기</li>
+  </ul>
+</section>
+
+<section>
+  <h2>📱 설치 방법</h2>
+  <ol>
+    <li>위의 APK 다운로드 버튼을 누릅니다.</li>
+    <li>다운로드한 APK 파일을 실행합니다.</li>
+    <li>공식 배포 파일인지 확인하고 필요한 설치 권한을 허용합니다.</li>
+    <li>설치 완료 후 AiKjvplus를 실행합니다.</li>
+  </ol>
+  <p>유해 앱으로 탐지되는 경우 설치를 중단하고 개발자에게 문의하세요.</p>
+</section>
+
+<section>
+  <h2>📋 버전 및 업데이트</h2>
+  <a href="https://github.com/GilSeopHan/kjvapp/releases">
+    버전별 APK 및 업데이트 내역 보기
+  </a>
+</section>
+</main>
+
+<footer>
+  AiKjvplus 공식 배포 홈페이지
+</footer>
+
+<script>
+const api =
+  "https://api.github.com/repos/GilSeopHan/kjvapp";
+
+async function loadInfo() {
+  try {
+    const response = await fetch(api + "/releases/latest");
+    if (!response.ok) throw new Error();
+    const latest = await response.json();
+
+    document.getElementById("version").textContent =
+      latest.tag_name;
+
+    const apk = latest.assets.find(
+      a => a.name.toLowerCase().endsWith(".apk")
+    );
+
+    if (apk) {
+      document.getElementById("download").href =
+        apk.browser_download_url;
+    }
+  } catch {
+    document.getElementById("version").textContent =
+      "릴리스 참조";
+  }
+
+  try {
+    let total = 0;
+    let page = 1;
+
+    while (true) {
+      const response = await fetch(
+        api + "/releases?per_page=100&page=" + page
+      );
+      if (!response.ok) throw new Error();
+
+      const releases = await response.json();
+
+      for (const release of releases) {
+        for (const asset of release.assets) {
+          if (asset.name.toLowerCase().endsWith(".apk")) {
+            total += asset.download_count;
+          }
+        }
+      }
+
+      if (releases.length < 100) break;
+      page++;
+    }
+
+    document.getElementById("count").textContent =
+      total.toLocaleString() + "회";
+  } catch {
+    document.getElementById("count").textContent =
+      "확인 불가";
+  }
+}
+
+loadInfo();
+</script>
+
+</body>
+</html>
