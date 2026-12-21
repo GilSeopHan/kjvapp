@@ -1,0 +1,80 @@
+name: AiKjvplus Kakao Notification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-notification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Kakao notification test
+        env:
+          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.parse
+
+          def post(url, data, token=None):
+              headers = {
+                  "Content-Type": "application/x-www-form-urlencoded"
+              }
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              request = urllib.request.Request(
+                  url,
+                  data=urllib.parse.urlencode(data).encode(),
+                  headers=headers
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+          tokens = post(
+              "https://kauth.kakao.com/oauth/token",
+              {
+                  "grant_type": "refresh_token",
+                  "client_id": os.environ["KAKAO_REST_API_KEY"],
+                  "client_secret": os.environ["KAKAO_CLIENT_SECRET"],
+                  "refresh_token": os.environ["KAKAO_REFRESH_TOKEN"]
+              }
+          )
+
+          access_token = tokens["access_token"]
+          print("::add-mask::" + access_token)
+
+          if tokens.get("refresh_token"):
+              print("::add-mask::" + tokens["refresh_token"])
+              print("Refresh token renewal requires secure storage.")
+
+          print("Kakao authentication successful")
+
+          message = {
+              "object_type": "text",
+              "text": "📖 관주 한글킹제임스성경\n\nGitHub 자동 알림 연결 테스트입니다.\n카카오톡 메시지 전송에 성공했습니다.",
+              "link": {
+                  "web_url": "https://gilseophan.github.io/kjvapp/",
+                  "mobile_web_url": "https://gilseophan.github.io/kjvapp/"
+              },
+              "button_title": "공식 홈페이지"
+          }
+
+          result = post(
+              "https://kapi.kakao.com/v2/api/talk/memo/default/send",
+              {"template_object": json.dumps(message, ensure_ascii=False)},
+              access_token
+          )
+
+          if result.get("result_code") != 0:
+              raise SystemExit("Kakao notification failed")
+
+          print("Kakao notification successful")
+          PY
